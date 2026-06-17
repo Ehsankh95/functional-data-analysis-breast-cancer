@@ -1,0 +1,310 @@
+---
+title: "fda_Breast_Cancer"
+author: "Ehsan Khajeh Amir (eka15)"
+format: pdf
+---
+
+\newpage
+
+# DECLARATION
+
+All sentences or passages quoted in this project thesis from other people's work have been specifically acknowledged by clear cross referencing to author, work and page(s). I understand that failure to do this amounts to plagiarism and will be considered grounds for failure in this module and the degree examination as a whole.
+
+**Student Number:** eka15
+
+**Name:** Ehsan Khajeh Amir
+
+**Signed:** Ehsan Khajeh Amir
+
+**Date:** 30 April 2026
+
+\newpage
+
+The data consists of annual incidence rates of invasive female breast cancer in Australia over the period 1921–2001 for nine age groups. Instead of viewing each year as a separate observation, we view each year as a function of age. This results in 81 functional observations, rather than 81 independent scalars (i.e., 81 years × 9 age groups). Analysis of such data, where each observation has smooth structure, is referred to as Functional Data Analysis (FDA). Within FDA, many analyses commonly conducted with independent data can be adapted, including taking of derivatives and Functional Principal Component Analysis (FPCA). Other analyses, such as Functional Linear Regression Analysis, can also be applied to this type of data. In this paper we apply FPCA and Functional Linear Regression Analysis to the incidence rates for an understanding of the underlying structure and trends in the data.
+```{r}
+# Loading and observing raw data
+
+library(fda)
+data(Cancerrate)
+
+plot(Cancerrate, lwd = 1,
+     xlab = "Age (years)",
+     ylab = "Breast cancer rate",
+     main = "Cancerrate: 81 raw curves (1921-2001)")
+```
+We load the package and dataset, and the raw plot reveals 81 yearly curves across nine age groups; incidence rates increase with age and gradually shift over time.
+```{r}
+# Extracting data matrix
+
+ratemat <- Cancerrate$y     
+age     <- as.numeric(Cancerrate$x)   
+year    <- as.numeric(Cancerrate$time)   
+nyear   <- length(year)                  
+ageRng  <- range(age)                    
+dim(ratemat)                             
+```
+```{r}
+# Constructing B-spline basis
+
+norder    <- 4
+nbasis    <- length(age) + norder - 2
+ratebasis <- create.bspline.basis(rangeval = ageRng,
+                                  nbasis   = nbasis,
+                                  norder   = norder,
+                                  breaks   = age)
+```
+B-spline basis functions are appropriate because the data are non-periodic, making Fourier bases unsuitable. A cubic order (norder = 4) is chosen, as it ensures a continuous second derivative, which will be required in the next step. The number of basis functions is set to 11, determined by placing knots at the nine age midpoints plus norder − 2.
+
+```{r}
+# Use GCV to choose Lambda
+
+loglam  <- seq(-2, 6, 0.5)
+nlam    <- length(loglam)
+gcvsave <- rep(NA, nlam); names(gcvsave) <- loglam
+dfsave  <- gcvsave
+
+for (i in 1:nlam) {
+  lambdai    <- 10^loglam[i]
+  fdParobj   <- fdPar(ratebasis, Lfdobj = 2, lambda = lambdai)
+  smoothlist <- smooth.basis(age, ratemat, fdParobj)
+  gcvsave[i] <- sum(smoothlist$gcv)
+  dfsave[i]  <- smoothlist$df
+}
+
+plot(loglam, gcvsave, type = "b", lwd = 2,
+     xlab = expression(log[10](lambda)),
+     ylab = expression(GCV(lambda)),
+     main = "GCV criterion")
+
+lambda_opt <- 10^loglam[which.min(gcvsave)]
+lambda_opt
+```
+
+A roughness penalty instead of plain regression smoothing is preferred. The smoothness penalty has advantages over regression smoothing in that it strives to avoid overfitting and to keep features of the data that are likely to be lost under smooth regression. Therefore, a penalty on the second derivative (Lfdobj = 2) was applied to the incidence rates to fit smoothly curves and not rapidly changing slopes and accelerations.The GCV plot shows a clear minimum at log₁₀λ = 1, corresponding to λ_opt = 10, indicating an optimal trade-off. Notably, this minimum lies well within the search grid, confirming a stable and reliable smoothing choice.
+
+```{r}
+#Smoothing with chosen lambda
+
+fdParobj <- fdPar(ratebasis, Lfdobj = 2, lambda = lambda_opt)
+ratefd   <- smooth.basis(age, ratemat, fdParobj)$fd
+ratefd$fdnames <- list("Age (years)",
+                       "Year (1921-2001)",
+                       "Breast cancer rate")
+
+plot(ratefd, lwd = 1,
+     xlab = "Age (years)",
+     ylab = "Breast cancer rate",
+     main = "Smoothed age-specific rate curves, 1921-2001")
+```
+The plot shows 81 smoothed age-specific incidence curves, each steadily increasing with age. Over time, the curves shift upward, indicating rising breast cancer rates across decades. This pattern raises an important question: Is the increase consistent across all ages, or is it most pronounced in certain age groups?
+```{r}
+#Mean and SD functions
+meanrate <- mean.fd(ratefd)
+sdrate   <- std.fd(ratefd)
+
+par(mfrow = c(1, 2))
+plot(meanrate, lwd = 2,
+     xlab = "Age", ylab = "mean rate",
+     main = "Mean function")
+plot(sdrate, lwd = 2,
+     xlab = "Age", ylab = "SD",
+     main = "Standard deviation function")
+par(mfrow = c(1, 1))
+```
+1.Mean function: monotonically increasing in age, as expected.
+2.SD function: largest at the older ages — signals heterogeneity is concentrated there.
+
+```{r}
+# Variance-covariance surface
+
+ratevar.bifd <- var.fd(ratefd)
+agefine      <- seq(ageRng[1], ageRng[2], length = 50)
+ratevarmat   <- eval.bifd(agefine, agefine, ratevar.bifd)
+
+par(mar = c(1, 2, 1, 1))
+persp(agefine, agefine, ratevarmat,
+      theta = -45, phi = 25, r = 3, expand = 0.5,
+      ticktype = "detailed",
+      xlab = "Age", ylab = "Age", zlab = "variance",
+      col  = rainbow(5000),
+      main = "Variance-covariance surface")
+
+par(mar = c(4, 4, 1, 1))
+contour(agefine, agefine, ratevarmat,
+        xlab = "Age", ylab = "Age",
+        lwd = 2, labcex = 1,
+        main = "Variance-covariance: contour view")
+```
+The variance surface shows a clear peak in the older age × older age region, showing us that variability is concentrated among higher age groups. In contrast, it remains almost flat for younger ages, which means minimal variation there. This pattern motivates the use of FPCA and a low-dimensional decomposition can be captured effectively as most between-year differences are driven by changes in older ages.
+
+```{r}
+# FPCA
+neig            <- 8
+logprec.pcalist <- pca.fd(ratefd, nharm = neig)
+fdaeig          <- logprec.pcalist$values
+fdaeig[1:neig]
+```
+As true number of meaningful component is unknown we run a PCA.fd with nharm= 8. Following that, we use scree-plot in order to fit a linear trend to the smaller eigenvalues and identify where the leading components clearly deviate from this baseline.
+
+```{r}
+nharm_init <- 2
+x <- matrix(1, neig - nharm_init, 2)
+x[, 2] <- (nharm_init + 1):neig
+y <- as.matrix(fdaeig[(nharm_init + 1):neig])
+c <- lsfit(x, y, intercept = FALSE)$coef
+
+op <- par(mfrow = c(1, 1), cex = 1.2)
+plot(1:neig, fdaeig[1:neig], "b",
+     xlab = "Eigenvalue Number",
+     ylab = "Eigenvalue",
+     main = "Scree-plot")
+lines(1:neig, c[1] + c[2] * (1:neig), lty = 2)
+par(op)
+```
+The scree plot shows the first eight eigenvalues from the FPCA. A dashed line, based on a least-squares fit, is drawn through the smaller eigenvalues to represent the noise level. The first two eigenvalues are clearly above this line, while eigenvalues three to eight follow the trend closely. This suggests that only the first two components contain meaningful information, so we keep nharm = 2 for the rest of the analysis.
+
+```{r}
+# Final FPCA with chosen nharm
+nharm           <- 2
+ratepca         <- pca.fd(ratefd, nharm = nharm)
+ratepca$values[1:nharm]      # eigenvalues
+ratepca$varprop              # proportion of variance explained
+sum(ratepca$varprop)         # cumulative
+```
+The first two eigenvalues are 3901.27 and 1474.05. PC1 explains 61.47% of the variance and PC2 explains 23.23%, giving a total of 84.70%. This shows that most of the variation is captured by just two components, so using nharm = 2 is a reasonable and efficient choice.
+```{r}
+# Unrotated harmonics
+plot.pca.fd(ratepca, expand = 0.5)
+```
+The plot.pca.fd plot shows the mean curve with “+” and “−” lines, which represent adding or subtracting each harmonic. PC1 mainly changes the overall level of the curve, while PC2 shows a contrast between age groups. However, unrotated components often follow simple patterns and are difficult to interpret, so rotation is useful.
+```{r}
+# VARIMAX rotation
+
+ratepca.rot <- varmx.pca.fd(ratepca)
+
+plot.pca.fd(ratepca.rot, expand = 0.5)
+ratepca.rot$values[1:nharm]
+ratepca.rot$varprop
+sum(ratepca.rot$varprop)
+```
+Rotation is applied because it redistributes variance so that each component is linked to a clearer part of the domain, making interpretation easier. The total variance remains the same, but its distribution between components changes. After rotation, the first harmonic mainly loads on older ages, while the second focuses on younger to middle ages. The rotated variance proportions are 47.45% for PC1 and 37.25% for PC2, together explaining about 84.70% of the total variation.
+
+```{r}
+# PCA scores against year
+
+scores <- ratepca.rot$scores      # 81 x nharm
+matplot(year, scores, type = "l", lty = 1, lwd = 2,
+        col = c("red", "blue"),
+        xlab = "Year",
+        ylab = "PC score",
+        main = "Rotated FPC scores over time")
+abline(h = 0, lty = 3)
+legend("topleft",
+       legend = paste0("PC", 1:nharm),
+       col = c("red", "blue"), lty = 1, lwd = 2)
+```
+We plot the scores against year because each score gives one value per year, so it can be treated as a time series. This helps turn the FPCA into a clear temporal story. The first component shows a steady upward trend over time, suggesting a continuous increase in cancer rates at older ages. The second component fluctuates more, showing smaller changes in younger and middle ages. These patterns match earlier findings of rising overall rates and higher variation in older ages, and they motivate the next step using functional regression.
+
+```{r}
+# Define era groups + design list
+
+# Group the 81 years into four 20-year eras 
+era <- cut(year, breaks = c(1920, 1940, 1960, 1980, 2002),
+           right  = TRUE,
+           labels = c("1921-1940", "1941-1960",
+                      "1961-1980", "1981-2001"))
+table(era)
+
+eras.   <- levels(era)
+p       <- length(eras.) + 1     # intercept + 4 eras
+eraList <- vector("list", p)
+names(eraList) <- c("Mean", eras.)
+
+# Intercept = 1 for all 81 years, 0 for the 82nd constraint obs
+eraList[[1]] <- c(rep(1, nyear), 0)
+
+for (j in 2:p) {
+  xj <- as.numeric(era == eras.[j - 1])
+  eraList[[j]] <- c(xj, 1)
+}
+```
+
+```{r}
+# Augment the functional response with the zero constraint curve
+
+coef     <- ratefd$coef 
+coef82   <- cbind(coef, matrix(0, nbasis, 1))       
+rate82fd <- fd(coef82, ratebasis, ratefd$fdnames)
+```
+
+```{r}
+# B-spline basis for the regression coefficient functions
+
+betabasis <- create.bspline.basis(rangeval = ageRng,
+                                  nbasis   = 7,
+                                  norder   = 4)
+betafdPar <- fdPar(betabasis)
+betaList  <- vector("list", p)
+names(betaList) <- c("Mean", eras.)
+for (j in 1:p) betaList[[j]] <- betafdPar
+```
+
+```{r}
+# Fitting model
+
+fRegressList <- fRegress(rate82fd, eraList, betaList)
+
+betaestList <- fRegressList$betaestlist
+rateFit     <- fRegressList$yhatfdobj
+
+op <- par(mfrow = c(2, 3), cex = 0.9)
+for (j in 1:p) {
+  plot(betaestList[[j]]$fd, lwd = 2,
+       xlab = "Age", ylab = "",
+       main = c("Mean", eras.)[j])
+}
+par(op)
+
+plot(rateFit, lwd = 2, lty = 1,
+     xlab = "Age", ylab = "Predicted rate",
+     main = "Predicted age-rate curves by era")
+```
+
+```{r}
+# Permutation F-test
+
+F.res <- Fperm.fd(rate82fd, eraList, betaList)
+```
+
+We now examine whether the age-specific cancer rate curves have changed across different time periods. The functional hypotheses are H_0: \beta_j(t) = 0 for all j, and H_1: at least one \beta_j(t) \neq 0. The 81 years are divided into four 20-year periods (1921–1940, 1941–1960, 1961–1980, 1981–2001), giving balanced group sizes. To identify the era effects, we apply a sum-to-zero constraint by adding an extra zero observation. The coefficient functions are represented using a cubic B-spline basis with seven functions to ensure smooth effects.
+
+Several other questions remain unanswered. Are the trends shown in part C primarily due to an overall increase in incidence or are they due to an increase in the shape of the age distribution? To what extent are the increases due to older age groups? Modeling the incidence time trend using a continuous time functional regression may further elucidate the trends in age distribution of malaria. The increased variability at older ages may also reflect real epidemiological phenomena, but it may also in part be due to the smoothing choices made in the analysis as well as the limitations of the data.
+
+Estimated effects and predicted curves:
+The five estimated coefficient functions include the intercept β₀(t) and four era effects. The intercept shows the overall trend, increasing steadily from about 50 to around 200 with age. The 1921–1940 effect is clearly negative, especially between ages 65 and 75, while the 1981–2001 effect is positive across most ages and peaks around 60–70. The two middle periods stay close to zero. By design, the era effects sum to zero at each age. The fitted curves spread out by era, with the most recent period clearly higher than the earliest, especially at older ages.
+
+Permutation F-test:
+Inference is carried out using Fperm.fd, which calculates an F-statistic at each age and compares it with 5% critical values based on permutations of the era labels. The observed F(t) is clearly above both critical lines for most ages, with a peak around age 50 (F ≈ 2.5) and another smaller peak near age 75. Only near the highest ages (around 87) does it come close to the critical line, showing weaker differences there. Therefore, we reject H₀ and conclude that cancer rates vary significantly across different eras.
+
+Conclusion:
+The descriptive analysis showed that cancer rates increase with age, and most of the variation over time is concentrated at older ages. FPCA reduced this variation to two rotated components, explaining about 85% of the total variance. One component relates to younger and middle ages, while the other focuses on older ages. The functional regression results confirm that the four time periods are significantly different across most ages, which supports the patterns seen earlier. One limitation is the use of only nine age groups, which limits detailed analysis at very old ages.
+
+
+
+## References
+
+1. Australian Institute of Health and Welfare (AIHW). *Cancer data in Australia*. https://www.aihw.gov.au/reports-statistics/health-conditions-disability-deaths/cancer/data (accessed 30 April 2026).
+
+2. Ramsay, J. O. & Silverman, B. W. (2005). *Functional Data Analysis* (2nd ed.). Springer, New York.
+
+3. Ramsay, J. O., Graves, S. & Hooker, G. (2024). *fda: Functional Data Analysis*. R package version 6.x. https://cran.r-project.org/package=fda
+
+4. Wei, T. (2025-26). *MA4202/MA7202 Introduction to Functional Data Analysis — Lecture notes*. University of Leicester.
+
+
+
+
+
+
+
+
